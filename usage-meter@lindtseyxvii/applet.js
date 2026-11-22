@@ -8,6 +8,7 @@ const St = imports.gi.St;
 const Clutter = imports.gi.Clutter;
 const Gtk = imports.gi.Gtk;
 const Pango = imports.gi.Pango;
+const Meta = imports.gi.Meta;
 
 const REFRESH_SECONDS = 180;
 const SERVICES = [["claude", "Claude"], ["codex", "Codex"], ["commandcode", "CommandCode"], ["agy", "Antigravity"], ["mistral", "Mistral"]];
@@ -274,7 +275,10 @@ class UsageMeterApplet extends Applet.IconApplet {
             this._closeDrawer();
             return;
         }
-        let extended = Main.layoutManager.monitors.find(m => m.index !== Main.layoutManager.primaryIndex);
+        // Extended screen = any monitor that is not the laptop's built-in panel (primary may be either).
+        let mm = Meta.MonitorManager.get();
+        let builtin = ["eDP-1", "eDP-2", "LVDS-1", "DSI-1"].map(c => mm.get_monitor_for_connector(c)).filter(i => i >= 0);
+        let extended = Main.layoutManager.monitors.find(m => !builtin.includes(m.index));
         this.monitorIndex = extended ? extended.index : Main.layoutManager.primaryIndex;
         this._positionDrawer();
         this._buildBody();
