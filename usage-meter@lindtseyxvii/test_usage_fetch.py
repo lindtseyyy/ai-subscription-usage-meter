@@ -49,6 +49,25 @@ class OmpAccountsTest(unittest.TestCase):
         self.assertEqual(acct["weekly"]["pct"], 42.0)
         self.assertEqual(acct["account"], "c@x.com (omp)")
 
+    def test_reset_credits_count_and_earliest_expiry(self):
+        r = dict(report("a@x.com", []), resetCredits={"availableCount": 2, "credits": [
+            {"expiresAt": "2026-12-12T21:10:32.180231Z", "status": "available"},
+            {"expiresAt": "2026-12-01T00:00:00Z", "status": "used"},
+            {"expiresAt": "2026-12-10T22:00:00.000Z", "status": "available"}]})
+        [acct] = self.run_accounts([r])
+        self.assertEqual(acct["reset_credits"], {"count": 2, "expires_at": 1796940000})
+
+    def test_cli_login_gets_its_reset_credits_without_duplicate(self):
+        cli = {"account": "a@x.com (Claude Code)"}
+        r = dict(report("a@x.com", []), resetCredits={"availableCount": 0, "credits": []})
+        usage_fetch.omp_reports, orig = (lambda provider: [r]), usage_fetch.omp_reports
+        try:
+            accounts = usage_fetch.omp_accounts("anthropic", cli=cli, cli_email="a@x.com")
+        finally:
+            usage_fetch.omp_reports = orig
+        self.assertEqual(accounts, [])
+        self.assertEqual(cli["reset_credits"], {"count": 0, "expires_at": None})
+
 
 class AgyTest(unittest.TestCase):
     def fetch(self, text):

@@ -91,52 +91,118 @@ def omp_reports(provider):
     return omp_payload(provider).get("reports") or []
 
 
-def fetch_claude():
-    path = os.path.join(HOME, ".claude", ".credentials.json")
-    with open(path) as f:
-        creds = json.load(f)["claudeAiOauth"]
-    tok = creds["accessToken"]
-    plan = plan_label(creds.get("subscriptionType"))
-    # Max comes in 5x / 20x variants, only visible in the rate-limit tier name.
-    mult = re.search(r"(\d+x)", creds.get("rateLimitTier") or "")
-    if plan == "Max" and mult:
-        plan += " " + mult[1]
-    d = http_json(
-        "https://api.anthropic.com/api/oauth/usage",
-        {
-            "Authorization": "Bearer " + tok,
-            "anthropic-beta": "oauth-2025-04-20",
-            "User-Agent": "usage-meter/1.0",
-        },
-    )
-    fh, wk = d.get("five_hour") or {}, d.get("seven_day") or {}
-    out = {
-        "plan": plan,
-        "account": claude_account(),
-        "five_hour": window(fh.get("utilization"), iso_to_epoch(fh.get("resets_at"))),
-        "weekly": window(wk.get("utilization"), iso_to_epoch(wk.get("resets_at"))),
-    }
-    # Claude accounts logged in to omp are listed next to Claude Code's own login.
-    accounts = [dict(out, account="%s (Claude Code)" % out["account"] if out["account"] else "Claude Code")]
+def reset_credits(report):
+    """omp's saved full-limit resets for one login: how many, and when the first one expires."""
+    rc = report.get("resetCredits")
+    if rc is None:
+        return None
+    expiries = [iso_to_epoch(c["expiresAt"]) for c in rc.get("credits") or []
+                if c.get("status") == "available" and c.get("expiresAt")]
+    return {"count": int(rc.get("availableCount") or 0), "expires_at": min(expiries) if expiries else None}
+
+
+def omp_token(provider, account_id):
+    """The access token omp keeps for one login (refreshed by the `omp usage` run just before)."""
+    import sqlite3
+    db = sqlite3.connect("file:%s?mode=ro" % os.path.join(HOME, ".omp", "agent", "agent.db"), uri=True)
     try:
-        accounts += omp_accounts("anthropic", skip=out["account"])
+        rows = db.execute("SELECT data FROM auth_credentials WHERE provider = ? AND disabled_cause IS NULL",
+                          (provider,)).fetchall()
+    finally:
+        db.close()
+    for (data,) in rows:
+        d = json.loads(data)
+        if d.get("accountId") == account_id and d.get("access"):
+            return d["access"]
+    raise LookupError("no omp token for this account")
+
+
+def codex_subscription(token, account_id):
+    """When the ChatGPT plan's current period ends and whether it renews then."""
+    d = http_json("https://chatgpt.com/backend-api/subscriptions?account_id=" + account_id,
+                  {"Authorization": "Bearer " + token, "ChatGPT-Account-Id": account_id,
+                   "User-Agent": "usage-meter/1.0"})
+    ends = iso_to_epoch(d.get("active_until"))
+    if not ends:
+        return None  # free plan: nothing ends
+    cancels = (d.get("entitlement") or {}).get("cancels_at")
+    return {"ends_at": ends, "renews": bool(d.get("will_renew")) and not cancels}
+
+
+def fetch_claude():
+    """Claude Code's login (if it works) plus every Claude account logged in to omp."""
+    accounts, cli, err = [], None, None
+    try:
+        with open(os.path.join(HOME, ".claude", ".credentials.json")) as f:
+            creds = json.load(f)["claudeAiOauth"]
+        plan = plan_label(creds.get("subscriptionType"))
+        # Max comes in 5x / 20x variants, only visible in the rate-limit tier name.
+        mult = re.search(r"(\d+x)", creds.get("rateLimitTier") or "")
+        if plan == "Max" and mult:
+            plan += " " + mult[1]
+        d = http_json(
+            "https://api.anthropic.com/api/oauth/usage",
+            {
+                "Authorization": "Bearer " + creds["accessToken"],
+                "anthropic-beta": "oauth-2025-04-20",
+                "User-Agent": "usage-meter/1.0",
+            },
+        )
+        fh, wk = d.get("five_hour") or {}, d.get("seven_day") or {}
+        cli = {
+            "plan": plan,
+            "account": claude_account(),
+            "five_hour": window(fh.get("utilization"), iso_to_epoch(fh.get("resets_at"))),
+            "weekly": window(wk.get("utilization"), iso_to_epoch(wk.get("resets_at"))),
+        }
+        accounts.append(dict(cli, account="%s (Claude Code)" % cli["account"] if cli["account"] else "Claude Code"))
+    except FileNotFoundError:
+        pass  # Claude Code not logged in; omp may still have accounts
+    except Exception as e:
+        err = "Claude Code: " + describe(e)
+    try:
+        accounts += omp_accounts("anthropic", cli=accounts[0] if cli else None, cli_email=cli and cli["account"])
     except FileNotFoundError:
         pass  # omp not installed
     except Exception as e:
-        out["error"] = "omp accounts: " + describe(e)
+        err = "omp accounts: " + describe(e)
+    usable = [a for a in accounts if "five_hour" in a]
+    if not usable:
+        raise RuntimeError(err) if err else FileNotFoundError("no Claude login")
+    best = accounts[0] if cli else min(usable, key=lambda a: max(a["five_hour"]["pct"], a["weekly"]["pct"]))
+    out = {k: best[k] for k in ("plan", "account", "five_hour", "weekly", "reset_credits") if k in best}
+    if cli:
+        out["account"] = cli["account"]
+    if err:
+        out["error"] = err
     if len(accounts) > 1:
         out["accounts"] = accounts
     return out
 
 
-def omp_accounts(provider, skip=None):
-    """omp's logins for a 5h/7d provider as account entries, leaving out the `skip` email."""
+def omp_accounts(provider, cli=None, cli_email=None):
+    """omp's logins for a 5h/7d provider as account entries.
+
+    The login with `cli_email` is the CLI's own and already shown as `cli`;
+    only its omp-reported reset credits are copied onto that entry.
+    """
     accounts = []
     for r in omp_reports(provider):
         meta = r.get("metadata") or {}
-        if meta.get("email") and meta.get("email") == skip:
-            continue  # same login as the CLI's own, already shown
-        acct = {"account": "%s (omp)" % (meta.get("email") or "?"), "plan": plan_label(meta.get("planType"))}
+        credits = reset_credits(r)
+        if meta.get("email") and meta.get("email") == cli_email:
+            if cli is not None and credits is not None:
+                cli["reset_credits"] = credits
+            continue
+        acct = {"account": "%s (omp)" % (meta.get("email") or "?"),
+                "plan": plan_label(meta.get("planType") or meta.get("subscriptionPlan"))}
+        if credits is not None:
+            acct["reset_credits"] = credits
+        if provider == "openai-codex" and meta.get("accountId"):
+            try:
+                acct["subscription"] = codex_subscription(omp_token(provider, meta["accountId"]), meta["accountId"])
+            except Exception as e:
+                acct["error"] = "subscription: " + describe(e)
         for lim in r.get("limits") or []:
             # scope.tier marks a model/tier-specific sublimit; the generic
             # 5h/weekly summaries must use the shared quota, not the last sublimit
@@ -159,14 +225,12 @@ def fetch_codex():
     try:
         with open(os.path.join(HOME, ".codex", "auth.json")) as f:
             tokens = json.load(f)["tokens"]
-        d = http_json(
-            "https://chatgpt.com/backend-api/wham/usage",
-            {
-                "Authorization": "Bearer " + tokens["access_token"],
-                "ChatGPT-Account-Id": tokens["account_id"],
-                "User-Agent": "usage-meter/1.0",
-            },
-        )
+        headers = {
+            "Authorization": "Bearer " + tokens["access_token"],
+            "ChatGPT-Account-Id": tokens["account_id"],
+            "User-Agent": "usage-meter/1.0",
+        }
+        d = http_json("https://chatgpt.com/backend-api/wham/usage", headers)
         rl = d.get("rate_limit") or {}
         p, s = rl.get("primary_window") or {}, rl.get("secondary_window") or {}
         cli = {
@@ -175,13 +239,17 @@ def fetch_codex():
             "five_hour": window(p.get("used_percent"), p.get("reset_at")),
             "weekly": window(s.get("used_percent"), s.get("reset_at")),
         }
+        try:
+            cli["subscription"] = codex_subscription(tokens["access_token"], tokens["account_id"])
+        except Exception as e:
+            err = "Codex CLI subscription: " + describe(e)
         accounts.append(dict(cli, account="%s (Codex CLI)" % cli["account"] if cli["account"] else "Codex CLI"))
     except FileNotFoundError:
         pass  # Codex CLI not logged in; omp may still have accounts
     except Exception as e:
         err = "Codex CLI: " + describe(e)
     try:
-        accounts += omp_accounts("openai-codex", skip=cli and cli["account"])
+        accounts += omp_accounts("openai-codex", cli=accounts[0] if cli else None, cli_email=cli and cli["account"])
     except FileNotFoundError:
         pass  # omp not installed
     except Exception as e:
@@ -191,11 +259,11 @@ def fetch_codex():
         raise RuntimeError(err) if err else FileNotFoundError("no Codex login")
     # The panel shows the CLI login, else the omp account with the most headroom.
     best = accounts[0] if cli else min(usable, key=lambda a: max(a["five_hour"]["pct"], a["weekly"]["pct"]))
-    out = {k: best.get(k) for k in ("plan", "account", "five_hour", "weekly")}
+    out = {k: best[k] for k in ("plan", "account", "five_hour", "weekly", "reset_credits", "subscription") if k in best}
     if cli:
         out["account"] = cli["account"]
-    if err:
-        out["error"] = err
+    if err or (best.get("error") and len(accounts) == 1):
+        out["error"] = err or best["error"]
     if len(accounts) > 1:
         out["accounts"] = accounts
     return out

@@ -51,6 +51,39 @@ function untilText(epoch) {
     return `resets in ${rel} (${at})`;
 }
 
+function dayText(epoch) {
+    return GLib.DateTime.new_from_unix_local(epoch).format("%b %-d");
+}
+
+// Rounded tinted chip: coloured text on a faint fill of the same colour.
+function pill(text, rgb) {
+    return new St.Label({
+        text,
+        y_align: Clutter.ActorAlign.CENTER,
+        style: `color: rgb(${rgb}); background-color: rgba(${rgb},0.16); border: 1px solid rgba(${rgb},0.5);` +
+            " border-radius: 10px; padding: 1px 8px; font-size: 0.8em; font-weight: bold;",
+    });
+}
+
+const PILL_GREEN = "102,187,106", PILL_GREY = "160,160,160", PILL_BLUE = "100,181,246",
+    PILL_ORANGE = "255,167,38", PILL_RED = "239,83,80";
+
+// Saved full-limit resets (Claude, ChatGPT) and when the plan's paid period ends.
+function extrasPills(a) {
+    let pills = [];
+    let rc = a.reset_credits;
+    if (rc) pills.push(rc.count > 0
+        ? pill(`↻ ${rc.count} reset${rc.count > 1 ? "s" : ""}` + (rc.expires_at ? ` · expires ${dayText(rc.expires_at)}` : ""), PILL_GREEN)
+        : pill("↻ No resets", PILL_GREY));
+    let sub = a.subscription;
+    if (sub && sub.ends_at) {
+        let soon = sub.ends_at - Date.now() / 1000 < 3 * 86400;
+        pills.push(sub.renews ? pill(`Renews ${dayText(sub.ends_at)}`, PILL_BLUE)
+            : pill(`Ends ${dayText(sub.ends_at)}`, soon ? PILL_RED : PILL_ORANGE));
+    }
+    return pills;
+}
+
 function bar(pct, color, n) {
     let filled = Math.round(Math.min(pct, 100) / 100 * n);
     let box = new St.BoxLayout();
@@ -309,6 +342,12 @@ class UsageMeterApplet extends Applet.IconApplet {
             }
             if (a.balance && a.balance.remaining != null) {
                 box.add_child(lbl(`Balance: ${fmt(a.balance.remaining)} ${a.balance.unit || "credits"}`, DIM + " font-size: 0.85em;"));
+            }
+            let pills = extrasPills(a);
+            if (pills.length) {
+                let chips = row(...pills);
+                chips.set_style("spacing: 6px; padding-top: 2px;");
+                box.add_child(chips);
             }
             if (a !== s && a.error) box.add_child(wrapLbl("⚠ " + a.error, WARN + " font-size: 0.85em;"));
         }

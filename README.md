@@ -6,8 +6,8 @@ Providers have separate padded background cards and highlighted headings, with t
 
 | Service | What it shows | Source |
 |---|---|---|
-| **Claude** (Claude Code / claude.ai plan) | Plan name, logged-in account, 5-hour and weekly usage %, plus every Claude account logged in to omp | Claude Code's login in `~/.claude/.credentials.json` (account from `~/.claude.json`), and `omp usage --json --provider anthropic` |
-| **Codex** (ChatGPT plan) | Plan name, logged-in account, 5-hour and weekly usage % | Codex's login in `~/.codex/auth.json` |
+| **Claude** (Claude Code / claude.ai plan) | Plan name, logged-in account, 5-hour and weekly usage %, saved limit resets and when the next one expires, plus every Claude account logged in to omp | Claude Code's login in `~/.claude/.credentials.json` (account from `~/.claude.json`), and `omp usage --json --provider anthropic` |
+| **Codex** (ChatGPT plan) | Plan name, logged-in account, 5-hour and weekly usage %, saved limit resets and their expiry, and the date the subscription renews or ends | Codex's login in `~/.codex/auth.json`, and `omp usage --json --provider openai-codex` |
 | **CommandCode** (via `omp`) | Logged-in account, 5-hour and weekly usage %, credit limits, and credit balance | `omp usage --json --provider commandcode` |
 | **Antigravity** | Every model group's quota and reset, including weekly-only limits | `~/.local/bin/agy -p /usage` (or `agy` on PATH) |
 | **Mistral** (via `omp`) | Account status; an explicit unavailable message when omp cannot report usage | `omp usage --json --provider mistral` |
@@ -66,10 +66,12 @@ usage-meter@lindtseyxvii/
 The applet runs `usage_fetch.py` every **3 minutes** and renders the JSON.
 
 - **Claude**: `GET api.anthropic.com/api/oauth/usage`, the same endpoint Claude Code's `/usage` uses.
-  omp's Claude accounts come from `omp usage --json --provider anthropic`; one with the same email as Claude Code's login isn't listed twice.
+  omp's Claude accounts come from `omp usage --json --provider anthropic`; one with the same email as Claude Code's login isn't listed twice. If Claude Code's own request fails, omp's accounts are still shown with the error.
+  Saved full-limit resets (`resetCredits`) come from omp's report: how many are available and when the first one expires. Anthropic doesn't report a subscription end date (its profile endpoint has only the start date), so none is shown.
 - **Codex**: `GET chatgpt.com/backend-api/wham/usage`, the same endpoint Codex's `/status` uses.
+  Saved limit resets come from omp's report. The subscription line ("Renews …" or "Subscription ends …") comes from `GET chatgpt.com/backend-api/subscriptions` (`active_until`, `will_renew`, `cancels_at`), using the Codex CLI's token or the token omp keeps for that login in `~/.omp/agent/agent.db`, read only.
 - **CommandCode**: runs `~/.local/bin/omp usage --json --provider commandcode`, which reports the quota and credit balance of every CommandCode account logged in to omp.
-- **Antigravity**: runs only `~/.local/bin/agy -p /usage`, falling back to `agy` on PATH; no model prompts are sent. Strict tab-separated usage rows supply model group, quota label, remaining percentage and ISO reset time. Empty or malformed output is an error, not zero usage.
+- **Antigravity**: runs only `~/.local/bin/agy -p /usage`, falling back to `agy` on PATH; no model prompts are sent. Strict tab-separated usage rows supply model group, quota label, remaining percentage and ISO reset time. Empty or malformed output is an error, not zero usage. AGY reports no saved resets and no subscription end date.
 - **Mistral**: queries omp's Mistral provider. API-key accounts without reported quotas show their connection status and an unavailable message; no credentials are read or displayed by the applet.
 - **Accounts**: read locally from each login: Claude Code's `~/.claude.json`, the `email` claim of the id token Codex stores with its login, and the email omp reports for each CommandCode account. Nothing extra is fetched.
 
