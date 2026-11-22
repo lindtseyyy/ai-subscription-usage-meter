@@ -38,5 +38,11 @@
         "default": true,
         "description": "Mistral",
         "tooltip": "Mistral API key status from omp; quota is unavailable when omp does not report usage."
+    },
+    "show-tokenharbor": {
+        "type": "switch",
+        "default": true,
+        "description": "Token Harbor",
+        "tooltip": "Weekly Pass and free-model allowance of the Token Harbor key in ~/.tokenharbor/config.json."
     }
 }

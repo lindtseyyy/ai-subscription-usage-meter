@@ -11,7 +11,7 @@ const Pango = imports.gi.Pango;
 const Meta = imports.gi.Meta;
 
 const REFRESH_SECONDS = 180;
-const SERVICES = [["claude", "Claude"], ["codex", "Codex"], ["commandcode", "CommandCode"], ["agy", "Antigravity"], ["mistral", "Mistral"]];
+const SERVICES = [["claude", "Claude"], ["codex", "Codex"], ["commandcode", "CommandCode"], ["agy", "Antigravity"], ["mistral", "Mistral"], ["tokenharbor", "Token Harbor"]];
 const WINDOWS = [["five_hour", "5h", "5-hour"], ["weekly", "W", "Weekly"]];
 
 // Green while there's plenty left, shifting to red as it nears 100%.

@@ -11,6 +11,7 @@ Providers have separate padded background cards and highlighted headings, with t
 | **CommandCode** (via `omp`) | Logged-in account, 5-hour and weekly usage %, credit limits, and credit balance | `omp usage --json --provider commandcode` |
 | **Antigravity** | Every model group's quota and reset, including weekly-only limits | `~/.local/bin/agy -p /usage` (or `agy` on PATH) |
 | **Mistral** (via `omp`) | Account status; an explicit unavailable message when omp cannot report usage | `omp usage --json --provider mistral` |
+| **Token Harbor** | Pass name, weekly Pass allowance % and weekly free-model allowance % (one shared reset) | `GET tokenharbor.ai/api/cli/free-tier` with the key in `~/.tokenharbor/config.json` |
 
 Percentages are colour-coded: 🟢 under 50% · 🟡 50–74% · 🟠 75–89% · 🔴 90%+.
 The sidebar shows accounts, usage bars and reset countdowns, with **Refresh now** and **Settings** icon buttons beside **AI Usage Meter** at the top, outside the scrolling list. Hover for their labels.
@@ -25,7 +26,7 @@ Mistral API keys currently appear in omp as **no usage data**. The card shows th
 Open them from the sidebar's **Settings** button (or right-click the taskbar icon → **Configure…**):
 
 - **Keyboard shortcut**: defaults to **Alt+U**; change it or clear it to disable the global shortcut. A global binding takes precedence over an application's Alt+U menu shortcut while the applet is enabled. If Cinnamon cannot register the shortcut, use the icon and choose another binding.
-- **Subscriptions to show**: switch Claude, Codex, CommandCode, Antigravity and Mistral on or off. Hidden ones disappear from the sidebar and aren't fetched at all.
+- **Subscriptions to show**: switch Claude, Codex, CommandCode, Antigravity, Mistral and Token Harbor on or off. Hidden ones disappear from the sidebar and aren't fetched at all.
 
 ## Requirements
 
@@ -73,6 +74,7 @@ The applet runs `usage_fetch.py` every **3 minutes** and renders the JSON.
 - **CommandCode**: runs `~/.local/bin/omp usage --json --provider commandcode`, which reports the quota and credit balance of every CommandCode account logged in to omp.
 - **Antigravity**: runs only `~/.local/bin/agy -p /usage`, falling back to `agy` on PATH; no model prompts are sent. Strict tab-separated usage rows supply model group, quota label, remaining percentage and ISO reset time. Empty or malformed output is an error, not zero usage. AGY reports no saved resets and no subscription end date.
 - **Mistral**: queries omp's Mistral provider. API-key accounts without reported quotas show their connection status and an unavailable message; no credentials are read or displayed by the applet.
+- **Token Harbor**: `GET tokenharbor.ai/api/cli/free-tier`, Token Harbor's documented, free, read-only allowance lookup, with the key the `tokenharbor` CLI saved in `~/.tokenharbor/config.json`. The Pass bar appears only while a Pass is active; Token Harbor reports percentages, not dollar amounts.
 - **Accounts**: read locally from each login: Claude Code's `~/.claude.json`, the `email` claim of the id token Codex stores with its login, and the email omp reports for each CommandCode account. Nothing extra is fetched.
 
 If a fetch fails, the last good values remain available with a warning and the failure reason in the sidebar.
@@ -95,4 +97,4 @@ rm -rf ~/.cache/usage-meter
 
 ## Disclaimer
 
-Not affiliated with Anthropic, OpenAI, CommandCode, Google or Mistral. Logos in `icons/` are trademarks of their respective owners and are included only to identify each service.
+Not affiliated with Anthropic, OpenAI, CommandCode, Google, Mistral or Token Harbor. Logos in `icons/` are trademarks of their respective owners and are included only to identify each service.

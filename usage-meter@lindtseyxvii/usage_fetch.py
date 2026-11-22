@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch Claude, Codex, CommandCode, AGY and Mistral usage as JSON.
+"""Fetch Claude, Codex, CommandCode, AGY, Mistral and Token Harbor usage as JSON.
 
 Uses the same endpoints the official CLIs use for their own /usage and /status
 displays. Tokens are read from the CLIs' local login files and only sent to
@@ -319,6 +319,24 @@ def fetch_mistral():
             "note": "Usage unavailable — omp does not report quota for this Mistral API key."}
 
 
+def fetch_tokenharbor():
+    """The Pass and free-model allowance of the account owning the Token Harbor key."""
+    with open(os.path.join(HOME, ".tokenharbor", "config.json")) as f:
+        key = json.load(f)["key"]
+    d = http_json("https://tokenharbor.ai/api/cli/free-tier",
+                  {"Authorization": "Bearer " + key, "User-Agent": "usage-meter/1.0"})
+    # Both allowances share one 7-day window; reset_at is null until the first request.
+    resets = iso_to_epoch(d.get("reset_at"))
+    quotas = []
+    if d.get("on_plan"):
+        quotas.append(dict(window(d.get("plan_used_pct"), resets), label="Pass, weekly"))
+    quotas.append(dict(window(d.get("used_pct"), resets), label="Free models, weekly"))
+    out = {"plan": d.get("plan_name") or "Free", "quotas": quotas}
+    if not d.get("models_enabled", True):
+        out["note"] = "Free models are switched off in the dashboard (Data & privacy)."
+    return out
+
+
 def fetch_agy():
     """Read AGY's usage command only; percentages reported by AGY are remaining."""
     binary = os.path.join(HOME, ".local", "bin", "agy")
@@ -382,7 +400,7 @@ def main():
         cache = {}
 
     fetchers = {"claude": fetch_claude, "codex": fetch_codex, "commandcode": fetch_commandcode,
-                "agy": fetch_agy, "mistral": fetch_mistral}
+                "agy": fetch_agy, "mistral": fetch_mistral, "tokenharbor": fetch_tokenharbor}
     # `usage_fetch.py claude codex` fetches just those sources (the applet skips hidden ones).
     wanted = [a for a in sys.argv[1:] if a in fetchers] or list(fetchers)
     out = {"updated": int(time.time())}
