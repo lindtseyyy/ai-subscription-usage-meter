@@ -55,7 +55,9 @@ class OmpAccountsTest(unittest.TestCase):
             {"expiresAt": "2026-12-01T00:00:00Z", "status": "used"},
             {"expiresAt": "2026-12-10T22:00:00.000Z", "status": "available"}]})
         [acct] = self.run_accounts([r])
-        self.assertEqual(acct["reset_credits"], {"count": 2, "expires_at": 1796940000})
+        self.assertEqual(acct["reset_credits"], {"count": 2, "expires_at": 1796940000, "groups": [
+            {"count": 1, "expires_at": 1796940000},
+            {"count": 1, "expires_at": usage_fetch.iso_to_epoch("2026-12-12T21:10:32.180231Z")}]})
 
     def test_cli_login_gets_its_reset_credits_without_duplicate(self):
         cli = {"account": "a@x.com (Claude Code)"}
@@ -66,7 +68,23 @@ class OmpAccountsTest(unittest.TestCase):
         finally:
             usage_fetch.omp_reports = orig
         self.assertEqual(accounts, [])
-        self.assertEqual(cli["reset_credits"], {"count": 0, "expires_at": None})
+        self.assertEqual(cli["reset_credits"], {"count": 0, "expires_at": None, "groups": []})
+
+
+class ClaudeResetCreditsTest(unittest.TestCase):
+    def test_counts_live_grants_and_earliest_expiry(self):
+        ce = {"grants": [
+            {"resets_left": 1, "ends_at": "2099-12-10T22:00:00+00:00"},
+            {"resets_left": 2, "ends_at": "2099-12-01T00:00:00+00:00"},
+            {"resets_left": 0, "ends_at": "2099-11-01T00:00:00+00:00"},
+            {"resets_left": 5, "ends_at": "2001-01-01T00:00:00+00:00"}]}
+        first, second = (usage_fetch.iso_to_epoch(t) for t in ("2099-12-01T00:00:00+00:00", "2099-12-10T22:00:00+00:00"))
+        self.assertEqual(usage_fetch.claude_reset_credits(ce), {"count": 3, "expires_at": first, "groups": [
+            {"count": 2, "expires_at": first}, {"count": 1, "expires_at": second}]})
+
+    def test_missing_block_and_no_grants(self):
+        self.assertIsNone(usage_fetch.claude_reset_credits(None))
+        self.assertEqual(usage_fetch.claude_reset_credits({"grants": []}), {"count": 0, "expires_at": None, "groups": []})
 
 
 class AgyTest(unittest.TestCase):

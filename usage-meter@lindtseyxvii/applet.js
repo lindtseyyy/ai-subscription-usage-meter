@@ -69,20 +69,22 @@ function pill(text, rgb) {
 const PILL_GREEN = "102,187,106", PILL_GREY = "160,160,160", PILL_BLUE = "100,181,246",
     PILL_ORANGE = "255,167,38", PILL_RED = "239,83,80";
 
-// Saved full-limit resets (Claude, ChatGPT) and when the plan's paid period ends.
-function extrasPills(a) {
-    let pills = [];
+// Saved full-limit resets (Claude, ChatGPT): one pill per expiry date.
+function resetPills(a) {
     let rc = a.reset_credits;
-    if (rc) pills.push(rc.count > 0
-        ? pill(`↻ ${rc.count} reset${rc.count > 1 ? "s" : ""}` + (rc.expires_at ? ` · expires ${dayText(rc.expires_at)}` : ""), PILL_GREEN)
-        : pill("↻ No resets", PILL_GREY));
+    if (!rc) return [];
+    if (!(rc.count > 0)) return [pill("↻ No resets", PILL_GREY)];
+    return (rc.groups || [rc]).map(g => pill(`↻ ${g.count} reset${g.count > 1 ? "s" : ""}` +
+        (g.expires_at ? ` · expires ${dayText(g.expires_at)}` : ""), PILL_GREEN));
+}
+
+// When the plan's paid period ends, or null.
+function subscriptionPill(a) {
     let sub = a.subscription;
-    if (sub && sub.ends_at) {
-        let soon = sub.ends_at - Date.now() / 1000 < 3 * 86400;
-        pills.push(sub.renews ? pill(`Renews ${dayText(sub.ends_at)}`, PILL_BLUE)
-            : pill(`Ends ${dayText(sub.ends_at)}`, soon ? PILL_RED : PILL_ORANGE));
-    }
-    return pills;
+    if (!sub || !sub.ends_at) return null;
+    let soon = sub.ends_at - Date.now() / 1000 < 3 * 86400;
+    return sub.renews ? pill(`Renews ${dayText(sub.ends_at)}`, PILL_BLUE)
+        : pill(`Ends ${dayText(sub.ends_at)}`, soon ? PILL_RED : PILL_ORANGE);
 }
 
 function bar(pct, color, n) {
@@ -325,7 +327,16 @@ class UsageMeterApplet extends Applet.IconApplet {
         for (let a of s.groups || s.accounts || [s]) {
             let box = new St.BoxLayout({ vertical: true, style: "spacing: 6px;" });
             col.add_child(box);
-            if (a.account) box.add_child(wrapLbl(a.account, s.accounts ? "font-weight: bold;" : DIM + " font-size: 0.85em;"));
+            let sub = subscriptionPill(a);
+            if (a.account) {
+                // Account name on the left, subscription end pinned to the right end of the same line.
+                let name = wrapLbl(a.account, s.accounts ? "font-weight: bold;" : DIM + " font-size: 0.85em;");
+                name.x_expand = true;
+                let line = row(name);
+                line.set_style("spacing: 6px;");
+                if (sub) line.add_child(sub);
+                box.add_child(line);
+            } else if (sub) box.add_child(sub);
             if (a.note) box.add_child(wrapLbl(a.note, DIM + " font-size: 0.85em;"));
             if (a.name) box.add_child(wrapLbl(a.name, "font-weight: bold;"));
             let quotas = a.quotas || WINDOWS.filter(([w]) => a[w]).map(([w, , label]) => Object.assign({ label }, a[w]));
@@ -347,10 +358,13 @@ class UsageMeterApplet extends Applet.IconApplet {
             if (a.balance && a.balance.remaining != null) {
                 box.add_child(lbl(`Balance: ${fmt(a.balance.remaining)} ${a.balance.unit || "credits"}`, DIM + " font-size: 0.85em;"));
             }
-            let pills = extrasPills(a);
+            let pills = resetPills(a);
             if (pills.length) {
-                let chips = row(...pills);
-                chips.set_style("spacing: 6px; padding-top: 2px;");
+                let chips = new St.BoxLayout({ vertical: true, style: "spacing: 4px; padding-top: 2px;" });
+                for (let p of pills) {
+                    p.x_align = Clutter.ActorAlign.START;
+                    chips.add_child(p);
+                }
                 box.add_child(chips);
             }
             if (a !== s && a.error) box.add_child(wrapLbl("⚠ " + a.error, WARN + " font-size: 0.85em;"));

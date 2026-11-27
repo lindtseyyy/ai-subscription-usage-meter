@@ -91,14 +91,39 @@ def omp_reports(provider):
     return omp_payload(provider).get("reports") or []
 
 
+def credit_groups(live, total):
+    """Resets as [{count, expires_at}], earliest expiry first; resets without a date come last."""
+    groups = {}
+    for n, end in live:
+        if end:
+            groups[end] = groups.get(end, 0) + n
+    out = [{"count": n, "expires_at": end} for end, n in sorted(groups.items())]
+    rest = total - sum(groups.values())
+    return out + ([{"count": rest, "expires_at": None}] if rest > 0 else [])
+
+
 def reset_credits(report):
-    """omp's saved full-limit resets for one login: how many, and when the first one expires."""
+    """omp's saved full-limit resets for one login: how many, when the first expires, and each expiry."""
     rc = report.get("resetCredits")
     if rc is None:
         return None
     expiries = [iso_to_epoch(c["expiresAt"]) for c in rc.get("credits") or []
                 if c.get("status") == "available" and c.get("expiresAt")]
-    return {"count": int(rc.get("availableCount") or 0), "expires_at": min(expiries) if expiries else None}
+    count = int(rc.get("availableCount") or 0)
+    return {"count": count, "expires_at": min(expiries) if expiries else None,
+            "groups": credit_groups([(1, e) for e in expiries], count)}
+
+
+def claude_reset_credits(ce):
+    """Saved full-limit resets from the usage endpoint's `cedar_ember` block (Claude Code's login)."""
+    if not isinstance(ce, dict):
+        return None
+    now = time.time()
+    live = [(g.get("resets_left") or 0, iso_to_epoch(g.get("ends_at"))) for g in ce.get("grants") or []]
+    live = [(n, end) for n, end in live if n > 0 and not (end and end <= now)]
+    ends = [end for _, end in live if end]
+    count = sum(n for n, _ in live)
+    return {"count": count, "expires_at": min(ends) if ends else None, "groups": credit_groups(live, count)}
 
 
 def omp_token(provider, account_id):
@@ -141,11 +166,12 @@ def fetch_claude():
         if plan == "Max" and mult:
             plan += " " + mult[1]
         d = http_json(
-            "https://api.anthropic.com/api/oauth/usage",
+            "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1",
             {
                 "Authorization": "Bearer " + creds["accessToken"],
                 "anthropic-beta": "oauth-2025-04-20",
-                "User-Agent": "usage-meter/1.0",
+                # ponytail: reset grants are only reported to the Claude Code CLI surface; bump if the API starts rejecting this version
+                "User-Agent": "claude-cli/2.1.330 (external, cli)",
             },
         )
         fh, wk = d.get("five_hour") or {}, d.get("seven_day") or {}
@@ -155,6 +181,9 @@ def fetch_claude():
             "five_hour": window(fh.get("utilization"), iso_to_epoch(fh.get("resets_at"))),
             "weekly": window(wk.get("utilization"), iso_to_epoch(wk.get("resets_at"))),
         }
+        credits = claude_reset_credits(d.get("cedar_ember"))
+        if credits is not None:
+            cli["reset_credits"] = credits
         accounts.append(dict(cli, account="%s (Claude Code)" % cli["account"] if cli["account"] else "Claude Code"))
     except FileNotFoundError:
         pass  # Claude Code not logged in; omp may still have accounts
